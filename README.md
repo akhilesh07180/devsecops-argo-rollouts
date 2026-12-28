@@ -12,11 +12,11 @@ flowchart LR
   Test --> Build["Multi-Stage Non-Root Docker Build"]
   Build --> ImgScan["Trivy Image Scan (CRITICAL/HIGH) + SPDX SBOM"]
   ImgScan -->|"Keyless AWS OIDC"| ECR["AWS ECR (Immutable Tag + SHA256)"]
-  ECR --> Sign["Cosign Keyless OIDC Sign"]
-  Sign --> GitOps["Update GitOps Repo"]
+  ECR --> Sign["Cosign Keyless Sign + SBOM Attest + Verify"]
+  Sign --> GitOps["Commit immutable image@digest to k8s/rollout.yaml"]
   GitOps --> Rollout["Argo Rollouts Canary (10% -> 25% -> 50% -> 100%)"]
-  Rollout <-->|"PromQL Error Rate < 5%"| Prom["Prometheus AnalysisTemplate"]
-  Prom -->|"If > 5% 5xx"| Rollback["Automatic Rollback to Stable"]
+  Rollout <-->|"PromQL: error rate <= 5% and p95 latency <= 500ms"| Prom["Prometheus AnalysisTemplate"]
+  Prom -->|"If SLO breached"| Rollback["Automatic Rollback to Stable"]
 ```
 
 ---
@@ -34,7 +34,8 @@ devsecops-argo-rollouts/
 │       └── server.test.js            # Native node:test unit tests
 ├── k8s/
 │   ├── rollout.yaml                  # Argo Rollouts Canary (10% -> 25% -> 50% -> 100%) + hardened securityContext
-│   ├── analysis-template.yaml        # PromQL SLO check (5xx error ratio <= 5%)
+│   ├── analysis-template.yaml        # PromQL SLO checks: 5xx error ratio <= 5% and p95 latency <= 500ms
+│   ├── kyverno-verify-image.yaml     # Admission gate: only run Cosign-signed sample-api images
 │   └── service.yaml                  # Stable & Canary ClusterIP Services
 └── tests/
     └── k6-canary-load.js             # k6 load test matching SLO thresholds
@@ -44,10 +45,21 @@ devsecops-argo-rollouts/
 
 ## Automated Canary Rollback Drill
 
-1. **Healthy Canary (`ERROR_RATE=0`):** Argo Rollouts shifts `10%` → `25%`, runs `AnalysisTemplate` (`rate(http_requests_errors_total[1m]) / rate(http_requests_total[1m]) <= 0.05`), passes all 4 checks, and promotes to `100%`.
+1. **Healthy Canary (`ERROR_RATE=0`):** Argo Rollouts shifts `10%` → `25%`, runs `AnalysisTemplate` (5xx error ratio `<= 0.05`, p95 latency `<= 500ms`, 4 checks each), passes all checks, and promotes to `100%`.
 2. **Faulty Canary (`ERROR_RATE=0.3`):** Deploy with `ERROR_RATE=0.3`, run `k6 run tests/k6-canary-load.js`. Once `failureLimit: 2` is hit, Argo Rollouts **automatically aborts** the canary and routes 100% of traffic back to `sample-api-stable`.
 
 ---
+
+## Supply-chain flow
+
+1. Build image locally, scan it with Trivy (`CRITICAL`/`HIGH`, `ignore-unfixed`).
+2. Generate SPDX SBOM, push immutable tag to ECR, sign the digest with keyless Cosign.
+3. Attach the SBOM to the image digest (`cosign attest --type spdxjson`) and verify the signature identity.
+4. `bump-gitops` rewrites the image in `k8s/rollout.yaml` to `repository:tag@digest` and pushes the commit; Argo CD syncs it.
+5. Kyverno (`k8s/kyverno-verify-image.yaml`) rejects unsigned `sample-api` pods at admission.
+
+> Prerequisite: Argo Rollouts controller, Argo CD, Prometheus and Kyverno installed in the cluster.
+> `k8s/rollout.yaml` ships with a placeholder ECR image; `bump-gitops` replaces it on the first main-branch build.
 
 ## Local Verification
 
