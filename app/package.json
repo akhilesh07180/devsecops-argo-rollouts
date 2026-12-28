@@ -1,0 +1,14 @@
+{
+  "name": "devsecops-sample-api",
+  "version": "1.0.0",
+  "description": "Sample microservice for DevSecOps CI/CD, Prometheus metrics, and Argo Rollouts canary rollback",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test src/server.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,21 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: sample-api-slo-check
+spec:
+  args:
+    - name: service-name
+      value: sample-api
+  metrics:
+    - name: error-rate-below-5-percent
+      interval: 30s
+      count: 4
+      failureLimit: 2
+      successCondition: result[0] <= 0.05
+      provider:
+        prometheus:
+          address: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+          query: |
+            sum(rate(http_requests_errors_total{app="{{args.service-name}}"}[1m]))
+            /
+            clamp_min(sum(rate(http_requests_total{app="{{args.service-name}}"}[1m])), 1)
