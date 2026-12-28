@@ -16,6 +16,21 @@ spec:
         prometheus:
           address: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
           query: |
-            sum(rate(http_requests_errors_total{app="{{args.service-name}}"}[1m]))
-            /
-            clamp_min(sum(rate(http_requests_total{app="{{args.service-name}}"}[1m])), 1)
+            (
+              sum(rate(http_requests_errors_total{app="{{args.service-name}}"}[1m]))
+              /
+              sum(rate(http_requests_total{app="{{args.service-name}}"}[1m]))
+            ) or vector(0)
+    - name: p95-latency-below-500ms
+      interval: 30s
+      count: 4
+      failureLimit: 2
+      successCondition: result[0] <= 0.5
+      provider:
+        prometheus:
+          address: http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090
+          query: |
+            histogram_quantile(
+              0.95,
+              sum(rate(http_request_duration_seconds_bucket{app="{{args.service-name}}"}[1m])) by (le)
+            ) or vector(0)

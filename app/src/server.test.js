@@ -30,6 +30,8 @@ test("GET /api/v1/orders and /metrics return 200", async () => {
     assert.equal(metricsRes.status, 200);
     const metricsText = await metricsRes.text();
     assert.match(metricsText, /http_requests_total/);
+    assert.match(metricsText, /http_request_duration_seconds_bucket\{app="sample-api",version="1\.0\.0",le="0\.5"\}/);
+    assert.match(metricsText, /http_request_duration_seconds_count\{app="sample-api",version="1\.0\.0"\}/);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
