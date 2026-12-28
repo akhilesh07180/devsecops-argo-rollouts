@@ -1,0 +1,24 @@
+# Admission gate: only run sample-api images signed by this repo's GitHub Actions
+# workflow (keyless Cosign / Sigstore). Requires Kyverno in the cluster.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: verify-sample-api-signature
+spec:
+  validationFailureAction: Enforce
+  background: false
+  rules:
+    - name: verify-cosign-keyless-signature
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+      verifyImages:
+        - imageReferences:
+            - "*sample-api*"
+          attestors:
+            - entries:
+                - keyless:
+                    subject: "https://github.com/akhilesh07180/devsecops-argo-rollouts/.github/workflows/devsecops.yml@refs/heads/main"
+                    issuer: "https://token.actions.githubusercontent.com"

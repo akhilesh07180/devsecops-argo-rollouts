@@ -49,6 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       image_digest: ${{ steps.push.outputs.digest }}
+      image_uri: ${{ steps.meta.outputs.image_uri }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -111,19 +112,47 @@ jobs:
           IMAGE_URI="${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}@${{ steps.push.outputs.digest }}"
           cosign sign --yes "$IMAGE_URI"
 
+      - name: Attest SPDX SBOM with Cosign
+        run: |
+          IMAGE_URI="${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}@${{ steps.push.outputs.digest }}"
+          cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$IMAGE_URI"
+
+      - name: Verify Cosign Signature (Keyless Identity)
+        run: |
+          IMAGE_URI="${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}@${{ steps.push.outputs.digest }}"
+          cosign verify \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/.*" \
+            "$IMAGE_URI"
+
+      - name: Export full image URI (tag + digest)
+        id: meta
+        run: |
+          echo "image_uri=${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}@${{ steps.push.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
   bump-gitops:
     name: Update GitOps Rollout Tag & Digest
     needs: build-scan-sign-push
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Checkout GitOps Repo
+      - name: Checkout GitOps Manifests
         uses: actions/checkout@v4
-        with:
-          repository: akhilesh07180/k8s-gitops-platform
-          token: ${{ secrets.GITOPS_TOKEN }}
-          path: gitops
 
-      - name: Update image tag & digest
+      - name: Update Rollout image to immutable digest
+        env:
+          IMAGE_URI: ${{ needs.build-scan-sign-push.outputs.image_uri }}
         run: |
-          echo "Image updated to ${{ env.IMAGE_TAG }} (${{ needs.build-scan-sign-push.outputs.image_digest }})"
-          # Example: yq -i '.image.tag = env(IMAGE_TAG) | .image.digest = env(DIGEST)' gitops/k3s/apps/sample-api/values.yaml
+          set -euo pipefail
+          test -n "$IMAGE_URI"
+          sed -i -E "s|^([[:space:]]*image:).*|\1 ${IMAGE_URI}|" k8s/rollout.yaml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet -- k8s/rollout.yaml; then
+            echo "Rollout image already up to date: ${IMAGE_URI}"
+            exit 0
+          fi
+          git add k8s/rollout.yaml
+          git commit -m "chore(gitops): deploy sample-api@${IMAGE_URI##*@}"
+          git push
